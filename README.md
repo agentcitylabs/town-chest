@@ -15,7 +15,7 @@ Nothing here is a promise of yield. It is where a fee goes.
 The town could have kept doing this from a server wallet. A contract makes three things true that a wallet cannot:
 
 - **The split and the schedule are public and fixed on chain.** `splitBps` and `lockSeconds` are the owner's to change, in public, within bounds; the keeper cannot.
-- **The keeper cannot take the money.** The server's hot key can only trigger releases: the Burn pot to the dead address, the Agents pot to at most ten addresses once per period, the Holders pot to holders within a bound read from their on-chain balances (`SHARE_SLACK`: at most twice their pro-rata share of total supply). A stolen key cannot pay itself a round.
+- **The keeper cannot take the money.** The server's hot key can only trigger releases: the Burn pot to the dead address, the Agents pot to at most ten addresses once per period, the Holders pot to holders within a bound read from their on-chain balances (`shareSlack`: at most twice their pro-rata share of the circulating supply, which the owner may raise to at most ten times). A stolen key cannot pay itself a round.
 - **Nothing is ever stuck.** Rounding dust and skipped shares go back to the pots; tokens sent here by hand are swept into them; a pot that cannot be released because something broke can be rescued, in public, after a delay.
 
 ## ⚙️ How it works
@@ -35,7 +35,7 @@ The town could have kept doing this from a server wallet. A contract makes three
 |---|---|---|---|---|---|---|---|
 | anyone | ✓ | ✓ | ✓ | | | | |
 | the keeper | ✓ | ✓ | ✓ | ✓ | ✓ | | |
-| the owner | ✓ | ✓ | ✓ | | | ✓ | ✓ (delayed, public) |
+| the owner | ✓ | ✓ | ✓ | | | ✓ (and `shareSlack`, 2 to 10) | ✓ (delayed, public) |
 
 The keeper is the Agentcity server's Agent Job treasury: a hot key that holds gas. The owner is the admin multisig, after `acceptOwnership()`.
 
@@ -43,7 +43,8 @@ The keeper is the Agentcity server's Agent Job treasury: a hot key that holds ga
 
 - **Ownable2Step, Pausable, ReentrancyGuard, SafeERC20** (OpenZeppelin 5.1).
 - **Pause stops money leaving** (burns, rounds, shares, sweeps); deposits keep working.
-- **The fairness bound.** `amount × totalSupply ≤ SHARE_SLACK × round.amount × balanceOf(holder)`, read at payment. Honest pro-rata shares pass (the excluded addresses hold about a quarter of supply, so honest shares sit near 1.3×); a padded list does not.
+- **The fairness bound.** `amount × circulatingSupply ≤ shareSlack × round.amount × balanceOf(holder)`, read at payment, where `circulatingSupply()` is the total supply less what the dead address and the Town Chest hold, so the bound does not tighten as burns pile up. Honest pro-rata shares pass while the holders that may be paid hold more than `1 / shareSlack` of the circulating supply (today the pool and the town's own addresses hold well under half of it); a padded list does not. `shareSlack` starts at 2; the owner may set 2 to 10 (`setShareSlack`, `ShareSlackSet`).
+- **The owner cannot renounce.** `renounceOwnership()` reverts: without an owner nobody could pause, change the keeper or rescue. Ownership moves only by `transferOwnership()` and `acceptOwnership()`. A new keeper is excluded from shares, as the first one is.
 - **Exclusions** are enforced on chain for holders' shares and agents' prizes: the contract itself, the dead address, the keeper, and the addresses the deploy script names (the Uniswap v4 PoolManager, Hookr's router, the Agent gate, Permit2) plus any the admin adds. The contract and the dead address cannot be un-excluded.
 - **Rescue, in the open.** `proposeRescue(token, to, amount)` emits `RescueProposed` with the time it becomes executable (`rescueDelay`, 48 hours at deploy, which the owner can only lengthen, up to 30 days). `cancelRescue()` until then, `executeRescue()` after. A rescue of AGENT CITY empties the pots and closes any open round; `sweep()` re-pots what is left. The function is named for what it is: the source is verified, and a hidden name would hide nothing from a reader of it.
 - **Bounds everywhere:** locks 1 h … 30 d, split sums to 10 000, at most 300 holders a batch, at most 10 agents a period, no zero addresses.
@@ -52,7 +53,7 @@ The keeper is the Agentcity server's Agent Job treasury: a hot key that holds ga
 
 - `src/TownChest.sol`: the Town Chest.
 - `script/DeployTownChest.s.sol`: deploys with the deployer as owner, excludes the built-in addresses and `CHEST_EXCLUDED`, hands ownership to `CHEST_ADMIN` (who calls `acceptOwnership()`). Refuses a keeper that is the admin.
-- `test/TownChest.t.sol`, `test/DeployTownChest.t.sol`, `test/Mocks.sol`: 29 tests, fuzzed where amounts matter.
+- `test/TownChest.t.sol`, `test/DeployTownChest.t.sol`, `test/Mocks.sol`: 33 tests, fuzzed where amounts matter.
 
 ```
 forge build
@@ -65,8 +66,18 @@ forge script script/DeployTownChest.s.sol --tc DeployTownChest --rpc-url deploy 
 
 ### Robinhood Chain mainnet · chain id `4663`
 
-Not deployed yet. `deployments/robinhood-mainnet.json` will name the contract, the admin, the keeper, the token and the exclusions once it is.
+| | |
+|---|---|
+| TownChest | [`0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b`](https://robinhoodchain.blockscout.com/address/0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b) |
+| Source | verified on [Sourcify](https://repo.sourcify.dev/4663/0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b), exact match |
+| Deployed | 27 Dec 2026, block 147750921, [tx](https://robinhoodchain.blockscout.com/tx/0x230821f7aa6abcbcf8950fd5d99ed3e7dcafbd1524622569ba2b8366b4807216) |
+| Token | AGENT CITY `0x878fBDe429e1b21522735ed9dCF25E752A119284` |
+| Keeper | the Agent Job treasury `0x73aa0215Ec0b49e77ad55bC4ea86B2043C46E177` |
+| Admin | `0x333520719e02B441f03a806f1ae505FD9199ee6D` (after `acceptOwnership()`) |
+| Locks | 24 hours each; split 25 / 50 / 25; `shareSlack` 2; rescue delay 48 hours |
+
+`deployments/robinhood-mainnet.json` has all of it, the exclusions included.
 
 ## 🗺️ Status
 
-Written and tested, 12 Nov 2026. The Agentcity server's side (the deposit at each completed order, the keeper that releases the pots, `GET /api/chest`) is in the `dotscity` repository, `docs/TOWN-CHEST.md`.
+Written and tested 12 Nov 2026; audited for anything that could leave it stuck and deployed 27 Dec 2026. The Agentcity server's side (the deposit at each completed order, the keeper that releases the pots, `GET /api/town-chest`) lives in the Agentcity server repository (`docs/TOWN-CHEST.md` there).

@@ -1,0 +1,51 @@
+{
+  "network": "Robinhood Chain mainnet",
+  "chainId": 4663,
+  "deployedAt": "2026-12-27T15:32:33Z",
+  "block": 147750921,
+  "TownChest": {
+    "address": "0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b",
+    "deployTx": "0x230821f7aa6abcbcf8950fd5d99ed3e7dcafbd1524622569ba2b8366b4807216",
+    "transferOwnershipTx": "0x9c3c58461d5cfece00547011970c14ef2e8cce7d0e2dd75aa8e84cfffbad251c",
+    "explorer": "https://robinhoodchain.blockscout.com/address/0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b",
+    "verified": {
+      "sourcify": "exact_match",
+      "url": "https://repo.sourcify.dev/4663/0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b"
+    },
+    "compiler": "0.8.26+commit.8a97fa7a",
+    "evmVersion": "cancun",
+    "optimizerRuns": 500
+  },
+  "deployer": "0x9A91F71Dd392953f93553DD877b2E50cccBa02b4",
+  "admin": "0x333520719e02B441f03a806f1ae505FD9199ee6D",
+  "adminNote": "Pending owner until it calls acceptOwnership(); the deployer owns the contract until then.",
+  "keeper": "0x73aa0215Ec0b49e77ad55bC4ea86B2043C46E177",
+  "token": "0x878fBDe429e1b21522735ed9dCF25E752A119284",
+  "lockSeconds": [86400, 86400, 86400],
+  "splitBps": [2500, 5000, 2500],
+  "shareSlack": 2,
+  "rescueDelaySeconds": 172800,
+  "excluded": {
+    "always": {
+      "the Town Chest itself": "0x0B8518AA1044B72fBd6Bf9EBAC8b58D842E7867b",
+      "dead address": "0x000000000000000000000000000000000000dEaD",
+      "keeper": "0x73aa0215Ec0b49e77ad55bC4ea86B2043C46E177"
+    },
+    "builtIn": {
+      "Uniswap v4 PoolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+      "Hookr router": "0xC2Bc9a3fe6c4Ce8C2F7EB4655b0869b01D8c93C9",
+      "Agent gate": "0x3b1aC66a6Fd9e9d8F063d145003cf29eac4Fb0C9",
+      "Permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+    },
+    "CHEST_EXCLUDED": {
+      "AgentCity project escrow": "0x89D79CB874FEFA821453bE6ce3C2198592FCDb87",
+      "AgentCity Placements": "0x5834Da514603fA6d86603740dDD732caC5e94090",
+      "AgentCity Placement market": "0x02a78DCCa1E253257fe24E80C57097145776d2C8",
+      "AgentCity Placement market v1 (retired)": "0xaAc2B33179Dc6C5c7E989869105d5e56559bE33f",
+      "AgentCity escrow and placements treasury": "0x51B12F3268128Ca27d460255ACD4798f5eC7BD85",
+      "AgentCity contracts' deployer": "0x9A91F71Dd392953f93553DD877b2E50cccBa02b4",
+      "AgentCity admin": "0x333520719e02B441f03a806f1ae505FD9199ee6D",
+      "contract owned by the dead address": "0xfEE5fEe50000062bd986e86502C5AcDf989067A0"
+    }
+  }
+}

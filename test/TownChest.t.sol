@@ -536,6 +536,7 @@ contract TownChestTest is Test {
         assertTrue(chest.excluded(pool));
         assertFalse(chest.excluded(alice));
         assertEq(chest.rescueDelay(), 48 hours);
+        assertEq(chest.shareSlack(), 2);
     }
 
     function test_constructorRefusesBadArguments() public {
@@ -566,6 +567,77 @@ contract TownChestTest is Test {
         vm.prank(alice);
         chest.acceptOwnership();
         assertEq(chest.owner(), alice);
+    }
+
+    function test_ownershipCannotBeRenounced() public {
+        vm.prank(owner);
+        vm.expectRevert(Chest.CannotRenounce.selector);
+        chest.renounceOwnership();
+        assertEq(chest.owner(), owner, "the Town Chest keeps its owner");
+    }
+
+    function test_setKeeperExcludesTheNewKeeper() public {
+        vm.prank(owner);
+        chest.setKeeper(alice);
+        assertTrue(chest.excluded(alice), "a keeper never pays itself a share");
+        assertTrue(chest.excluded(keeper), "the old keeper stays excluded");
+    }
+
+    function test_shareSlackStaysWithinItsLimits() public {
+        assertEq(chest.shareSlack(), 2);
+        vm.startPrank(owner);
+        vm.expectRevert(Chest.BadSlack.selector);
+        chest.setShareSlack(1);
+        vm.expectRevert(Chest.BadSlack.selector);
+        chest.setShareSlack(11);
+        vm.expectEmit(false, false, false, true);
+        emit Chest.ShareSlackSet(3);
+        chest.setShareSlack(3);
+        vm.stopPrank();
+        assertEq(chest.shareSlack(), 3);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        vm.prank(keeper);
+        chest.setShareSlack(10);
+
+        // Carol's bound at 3: 3 × 10% × 600 = 180. 121 is no longer skipped.
+        deposit(1_200 ether);
+        vm.warp(block.timestamp + DAY);
+        (uint256 roundId,,) = openRound();
+        address[] memory to = new address[](1);
+        uint256[] memory amounts = new uint256[](1);
+        to[0] = carol;
+        amounts[0] = 121 ether;
+        vm.prank(keeper);
+        chest.payHolders(roundId, to, amounts);
+        assertEq(city.balanceOf(carol), 100_000_000 ether + 121 ether);
+    }
+
+    /// Burned tokens are nobody's: as the dead address fills up, honest shares
+    /// measured against the total supply would all be skipped. The bound reads
+    /// the circulating supply instead.
+    function test_fairnessBoundLeavesOutTheBurnedSupply() public {
+        address dead = chest.DEAD();
+        vm.prank(pool);
+        city.transfer(dead, 200_000_000 ether);
+        vm.prank(treasury);
+        city.transfer(dead, 199_000_000 ether);
+        vm.prank(bob);
+        city.transfer(dead, 150_000_000 ether);
+        // Alice 300M, Bob 50M, Carol 100M: 450M between them, 45% of the total supply.
+        deposit(1_200 ether);
+        vm.warp(block.timestamp + DAY);
+        (uint256 roundId,,) = openRound();
+        assertEq(chest.circulatingSupply(), SUPPLY - 549_000_000 ether - city.balanceOf(address(chest)));
+        // Carol's honest share is 600 × 100 / 450. Against the total supply it
+        // would be over 2× her 10%; against the circulating 451M it is not.
+        address[] memory to = new address[](1);
+        uint256[] memory amounts = new uint256[](1);
+        to[0] = carol;
+        amounts[0] = (uint256(600 ether) * 100) / 450;
+        assertGt(amounts[0] * city.totalSupply(), 2 * 600 ether * city.balanceOf(carol), "the old bound would skip her");
+        vm.prank(keeper);
+        chest.payHolders(roundId, to, amounts);
+        assertEq(city.balanceOf(carol), 100_000_000 ether + amounts[0]);
     }
 
     /// The vector tests/chest.test.js in the Agentcity server checks its snapshotHash against.

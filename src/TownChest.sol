@@ -22,10 +22,11 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 ///   with a snapshot it computed, pays it out in batches, closes it, and
 ///   shares the Agents pot among at most ten addresses. It can only move pot
 ///   money, only once a pot's lock has passed, only to holders within the
-///   fairness bound (no address gets more than SHARE_SLACK times what its
+///   fairness bound (no address gets more than shareSlack times what its
 ///   on-chain balance entitles it to) and never to an excluded address.
-/// - The owner sets the keeper, the locks, the split, the exclusions, and
-///   can pause. Pausing stops money leaving; deposits keep working, so the
+/// - The owner sets the keeper, the locks, the split, the exclusions, the
+///   fairness bound within its limits, and can pause. The owner cannot
+///   renounce: without one, nobody could pause, change the keeper or rescue. Pausing stops money leaving; deposits keep working, so the
 ///   market is never broken by a paused Town Chest.
 /// - The owner's only way to move money elsewhere is a rescue: proposed in
 ///   public, executable after a delay that can only grow, cancellable until
@@ -44,9 +45,11 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
     uint16 public constant BPS = 10_000;
     uint8 public constant MOST_AGENTS = 10;
     uint16 public constant MOST_PER_BATCH = 300;
-    /// @notice A holder may receive at most this many times its pro-rata share
-    /// of the round, measured against the token's total supply at payment.
-    uint8 public constant SHARE_SLACK = 2;
+    /// @notice The fairness bound's limits: a holder may receive at most
+    /// shareSlack times its pro-rata share of a round, and the owner keeps
+    /// shareSlack between these.
+    uint8 public constant MIN_SHARE_SLACK = 2;
+    uint8 public constant MAX_SHARE_SLACK = 10;
     uint64 public constant MIN_LOCK = 1 hours;
     uint64 public constant MAX_LOCK = 30 days;
     uint64 public constant INITIAL_RESCUE_DELAY = 48 hours;
@@ -97,6 +100,10 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
     mapping(bytes32 periodId => bool) public agentsPaid;
     uint64 public rescueDelay;
     Rescue public pendingRescue;
+    /// @notice A holder may receive at most this many times its pro-rata share
+    /// of the round, measured against the circulating supply at payment (the
+    /// total supply less what the dead address and this contract hold).
+    uint8 public shareSlack;
 
     event Deposited(bytes32 indexed ref, address indexed from, uint256 amount, uint256 toBurn, uint256 toHolders, uint256 toAgents);
     event Swept(uint256 amount, uint256 toBurn, uint256 toHolders, uint256 toAgents);
@@ -116,6 +123,7 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
     event RescueCancelled();
     event RescueExecuted(address indexed token, address indexed to, uint256 amount);
     event RescueDelaySet(uint64 rescueDelay);
+    event ShareSlackSet(uint8 shareSlack);
 
     error NotKeeper();
     error BadAddress();
@@ -137,6 +145,8 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
     error NoRescue();
     error TooEarly();
     error TransferFailed();
+    error BadSlack();
+    error CannotRenounce();
 
     modifier onlyKeeper() {
         if (msg.sender != keeper) revert NotKeeper();
@@ -165,6 +175,8 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
             emit LockSet(Pot(i), locks[i]);
         }
         rescueDelay = INITIAL_RESCUE_DELAY;
+        shareSlack = MIN_SHARE_SLACK;
+        emit ShareSlackSet(MIN_SHARE_SLACK);
         _exclude(address(this), true);
         _exclude(DEAD, true);
         _exclude(keeper_, true);
@@ -187,6 +199,12 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Whether a pot holds something and its lock has passed.
     function releasable(Pot pot) public view returns (bool) {
         return pots[uint8(pot)] > 0 && block.timestamp >= unlocksAt(pot);
+    }
+
+    /// @notice What the fairness bound measures a holder's share against: the
+    /// total supply less what the dead address and this contract hold.
+    function circulatingSupply() public view returns (uint256) {
+        return token.totalSupply() - token.balanceOf(DEAD) - token.balanceOf(address(this));
     }
 
     /// @notice Everything a reader needs in one call.
@@ -282,8 +300,11 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
         if (!round.open) revert NoRound();
         if (to.length != amounts.length) revert LengthMismatch();
         if (to.length == 0 || to.length > MOST_PER_BATCH) revert TooMany();
-        uint256 supply = token.totalSupply();
-        uint256 bound = uint256(SHARE_SLACK) * round.amount;
+        // Measured against what holders can hold: the burned tokens and the
+        // pots here are nobody's, and as the dead address's balance grows
+        // with every burn they would otherwise tighten the bound for good.
+        uint256 supply = circulatingSupply();
+        uint256 bound = uint256(shareSlack) * round.amount;
         for (uint256 i; i < to.length; ++i) {
             address holder = to[i];
             uint256 amount = amounts[i];
@@ -353,10 +374,29 @@ contract TownChest is Ownable2Step, Pausable, ReentrancyGuard {
 
     // ------------------------------------------------------------------ owner
 
+    /// @notice A new keeper is excluded from shares as the first one was, so
+    /// a keeper never pays itself. The old one stays excluded until the owner
+    /// says otherwise.
     function setKeeper(address keeper_) external onlyOwner {
         if (keeper_ == address(0)) revert BadAddress();
         keeper = keeper_;
         emit KeeperSet(keeper_);
+        _exclude(keeper_, true);
+    }
+
+    /// @notice How far over its pro-rata share a holder may be paid. Raised
+    /// when the excluded addresses come to hold so much of the supply that
+    /// honest shares no longer pass; never below 2 nor above 10.
+    function setShareSlack(uint8 shareSlack_) external onlyOwner {
+        if (shareSlack_ < MIN_SHARE_SLACK || shareSlack_ > MAX_SHARE_SLACK) revert BadSlack();
+        shareSlack = shareSlack_;
+        emit ShareSlackSet(shareSlack_);
+    }
+
+    /// @notice Refused: the Town Chest always has an owner. Ownership moves
+    /// with transferOwnership() and acceptOwnership().
+    function renounceOwnership() public pure override {
+        revert CannotRenounce();
     }
 
     function setLock(Pot pot, uint64 lockSeconds_) external onlyOwner {
